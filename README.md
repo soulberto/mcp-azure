@@ -146,6 +146,8 @@ Esta opción es útil para cambiar entre diferentes organizaciones o proyectos s
 | `ado_update_work_item` | Actualiza un Work Item existente |
 | `ado_delete_work_item` | Elimina un Work Item en Azure DevOps (soft delete por defecto) |
 | `ado_get_work_item_type_fields` | Obtiene los campos disponibles/requeridos de un tipo |
+| `ado_add_work_item_link` | Crea una relación (Parent/Child/Related/Duplicate/Successor/Predecessor) entre dos Work Items |
+| `ado_remove_work_item_link` | Elimina una relación existente entre dos Work Items |
 
 ### Consultas
 
@@ -469,4 +471,4 @@ Soulberto Lorenzo - [@slorenzot](https://github.com/slorenzot)
 
 ## Versión
 
-**2.7.3** - 37 herramientas disponibles para Azure DevOps (Work Items, Repositorios Git, Pull Requests, sprints, áreas, comentarios con menciones, adjuntos y búsqueda de identidades)
+**2.7.3** - 39 herramientas disponibles para Azure DevOps (Work Items, Repositorios Git, Pull Requests, sprints, áreas, comentarios con menciones, adjuntos, vínculos entre Work Items y búsqueda de identidades)

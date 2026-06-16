@@ -1537,6 +1537,176 @@ server.tool(
   }
 );
 
+// ============================================
+// WORK ITEM LINKS (Parent/Child/Related)
+// ============================================
+
+const LINK_TYPE_MAP: Record<string, string> = {
+  Parent: "System.LinkTypes.Hierarchy-Reverse",
+  Child: "System.LinkTypes.Hierarchy-Forward",
+  Related: "System.LinkTypes.Related",
+  Duplicate: "System.LinkTypes.Duplicate-Forward",
+  Successor: "System.LinkTypes.Dependency-Forward",
+  Predecessor: "System.LinkTypes.Dependency-Reverse",
+};
+
+// Extrae el ID numérico de la URL de un Work Item
+function extractWorkItemIdFromUrl(url: string): number | null {
+  const match = url.match(/workItems\/(\d+)/);
+  return match ? parseInt(match[1], 10) : null;
+}
+
+// Crear relación entre dos Work Items
+server.tool(
+  "ado_add_work_item_link",
+  "Crea una relación (Parent/Child/Related/Duplicate/Successor/Predecessor) entre dos Work Items de Azure DevOps.",
+  {
+    sourceId: z.number().describe("ID del Work Item que tendrá la relación (ej: la Technical Story)"),
+    targetId: z.number().describe("ID del Work Item al que se vincula (ej: la Feature padre)"),
+    relationType: z
+      .enum(["Parent", "Child", "Related", "Duplicate", "Successor", "Predecessor"])
+      .describe("Tipo de relación: Parent (el target es padre del source), Child (el target es hijo), Related, Duplicate, Successor o Predecessor"),
+    comment: z.string().optional().describe("Comentario opcional para la relación"),
+  },
+  async ({ sourceId, targetId, relationType, comment }) => {
+    validateConnection();
+    validateProject();
+
+    if (sourceId === targetId) {
+      return errorResponse("sourceId y targetId no pueden ser el mismo Work Item");
+    }
+
+    const api = await getWitApi();
+    const rel = LINK_TYPE_MAP[relationType];
+
+    try {
+      // Verificar que el target existe
+      const targetWI = await safeApiCall(
+        () => api.getWorkItem(targetId, undefined, undefined, witInterfaces.WorkItemExpand.Fields, currentProject),
+        `Error al verificar Work Item target #${targetId}`
+      );
+
+      const targetTitle = targetWI.fields?.["System.Title"] || "Sin título";
+      const targetType = targetWI.fields?.["System.WorkItemType"] || "Desconocido";
+
+      // Construir URL del target
+      const baseUrl = currentOrg.endsWith("/") ? currentOrg.slice(0, -1) : currentOrg;
+      const encodedProject = getEncodedProject(currentProject);
+      const targetUrl = `${baseUrl}/${encodedProject}/_apis/wit/workItems/${targetId}`;
+
+      // Aplicar el patch
+      const patchDocument: VSSInterfaces.JsonPatchOperation[] = [
+        {
+          op: VSSInterfaces.Operation.Add,
+          path: "/relations/-",
+          value: {
+            rel,
+            url: targetUrl,
+            attributes: {
+              comment: comment || "",
+            },
+          },
+        },
+      ];
+
+      const updatedWI = await safeApiCall(
+        () => api.updateWorkItem(null, patchDocument, sourceId),
+        `Error al crear relación en Work Item #${sourceId}`
+      );
+
+      const sourceTitle = updatedWI.fields?.["System.Title"] || "Sin título";
+      const sourceType = updatedWI.fields?.["System.WorkItemType"] || "Desconocido";
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: `✅ Relación creada exitosamente\n\n- Source: #${sourceId} [${sourceType}] ${sourceTitle}\n- Target: #${targetId} [${targetType}] ${targetTitle}\n- Tipo: ${relationType} (${rel})${comment ? `\n- Comentario: ${comment}` : ""}`,
+          },
+        ],
+      };
+    } catch (error: any) {
+      // Error de relación duplicada
+      if (error.message?.includes("TF201036") || error.message?.includes("already exists")) {
+        return errorResponse(`La relación "${relationType}" entre #${sourceId} y #${targetId} ya existe`);
+      }
+      return errorResponse(error.message);
+    }
+  }
+);
+
+// Eliminar relación entre dos Work Items
+server.tool(
+  "ado_remove_work_item_link",
+  "Elimina una relación existente entre dos Work Items de Azure DevOps.",
+  {
+    sourceId: z.number().describe("ID del Work Item del que se removerá la relación"),
+    targetId: z.number().describe("ID del Work Item objetivo de la relación a remover"),
+    relationType: z
+      .enum(["Parent", "Child", "Related", "Duplicate", "Successor", "Predecessor"])
+      .describe("Tipo de relación a remover"),
+  },
+  async ({ sourceId, targetId, relationType }) => {
+    validateConnection();
+    validateProject();
+
+    const api = await getWitApi();
+    const rel = LINK_TYPE_MAP[relationType];
+
+    try {
+      // Obtener el WI con relaciones expandidas
+      const workItem = await safeApiCall(
+        () => api.getWorkItem(sourceId, undefined, undefined, witInterfaces.WorkItemExpand.All, currentProject),
+        `Error al obtener Work Item #${sourceId}`
+      );
+
+      const relations = workItem.relations || [];
+
+      // Buscar el índice de la relación que coincide con tipo + target
+      let foundIndex = -1;
+      for (let i = 0; i < relations.length; i++) {
+        const r = relations[i];
+        if (r.rel !== rel) continue;
+        const wiId = extractWorkItemIdFromUrl(r.url || "");
+        if (wiId === targetId) {
+          foundIndex = i;
+          break;
+        }
+      }
+
+      if (foundIndex === -1) {
+        return errorResponse(`No se encontró la relación "${relationType}" hacia #${targetId} en el Work Item #${sourceId}`);
+      }
+
+      // Remover la relación por índice
+      const patchDocument: VSSInterfaces.JsonPatchOperation[] = [
+        {
+          op: VSSInterfaces.Operation.Remove,
+          path: `/relations/${foundIndex}`,
+        },
+      ];
+
+      const updatedWI = await safeApiCall(
+        () => api.updateWorkItem(null, patchDocument, sourceId),
+        `Error al eliminar relación en Work Item #${sourceId}`
+      );
+
+      const sourceTitle = updatedWI.fields?.["System.Title"] || "Sin título";
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: `✅ Relación eliminada exitosamente\n\n- Work Item: #${sourceId} ${sourceTitle}\n- Target: #${targetId}\n- Tipo removido: ${relationType} (${rel})`,
+          },
+        ],
+      };
+    } catch (error: any) {
+      return errorResponse(error.message);
+    }
+  }
+);
+
 // Listar iteraciones/sprints
 server.tool(
   "ado_list_iterations",
