@@ -790,7 +790,13 @@ async function addAttachmentWithRetry(
         } else {
           throw new Error("Formato de URL de adjunto inválido. La URL debe ser la devuelta por ado_upload_attachment");
         }
-        fileName = attachmentData.name || "Archivo adjunto";
+        if (!attachmentData.name) {
+          throw new Error(
+            "Debe especificar 'name' cuando se usa 'attachmentUrl'. " +
+            "No es posible inferir el nombre del archivo desde una URL de adjunto pre-subido."
+          );
+        }
+        fileName = attachmentData.name;
         const baseUrl = currentOrg.endsWith("/") ? currentOrg.slice(0, -1) : currentOrg;
         const encodedProject = getEncodedProject(currentProject);
         attachmentLinkUrl = `${baseUrl}/${encodedProject}/_apis/wit/attachments/${attachmentId}`;
@@ -1939,7 +1945,7 @@ server.tool(
     filePath: z.string().optional().describe("Ruta del archivo a subir (opcional si se usa attachmentUrl)"),
     attachmentUrl: z.string().optional().describe("URL de un adjunto ya subido (opcional si se usa filePath)"),
     comment: z.string().optional().describe("Comentario para el adjunto"),
-    name: z.string().optional().describe("Nombre del archivo (si no se especifica, usa el nombre del archivo original)"),
+    name: z.string().optional().describe("Nombre del archivo. OBLIGATORIO cuando se usa attachmentUrl. Si no se especifica con filePath, usa el nombre del archivo original."),
   },
   async ({ workItemId, filePath, attachmentUrl, comment, name }) => {
     validateConnection();
